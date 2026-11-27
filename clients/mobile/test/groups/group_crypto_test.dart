@@ -751,5 +751,133 @@ void main() {
       final bobMsgs = await bobDb.messageDao.getMessagesForChat('g-offline');
       expect(bobMsgs.map((m) => m.content), ['Queued offline']);
     });
+
+    test(
+        'retries failed initial SKDM distribution atomically, handles concurrent multi-group sends without ID race, and ignores self-echoed messages',
+        () async {
+      // 1. Atomic initial SKDM distribution: partial failure keeps senderKeyStale=true
+      //    and does not strand recipients on retry.
+      final aliceDb = AppDatabase.forTesting();
+      final bobDb = AppDatabase.forTesting();
+      final charlieDb = AppDatabase.forTesting();
+      addTearDown(() async {
+        await aliceDb.close();
+        await bobDb.close();
+        await charlieDb.close();
+      });
+
+      final aliceSignal = await SignalEngine.create(
+        userId: 'alice',
+        storage: CryptoStorageAdapter.fromDatabase(aliceDb),
+      );
+      final bobSignal = await SignalEngine.create(
+        userId: 'bob',
+        storage: CryptoStorageAdapter.fromDatabase(bobDb),
+      );
+      final charlieSignal = await SignalEngine.create(
+        userId: 'charlie',
+        storage: CryptoStorageAdapter.fromDatabase(charlieDb),
+      );
+      await aliceSignal.initiateSession(
+          'bob', await bobSignal.generatePrekeyBundle());
+      await aliceSignal.initiateSession(
+          'charlie', await charlieSignal.generatePrekeyBundle());
+
+      var failCharlieOnce = true;
+      final bobSkdms = <Encrypted1to1Message>[];
+      final charlieSkdms = <Encrypted1to1Message>[];
+      final aliceCrypto = GroupCryptoService.fromDatabase(
+        db: aliceDb,
+        crypto: aliceSignal,
+        onSendSkdm: (recipientId, msg) async {
+          if (recipientId == 'charlie' && failCharlieOnce) {
+            failCharlieOnce = false;
+            throw ChatSocketException('Transient SKDM failure',
+                isTerminal: false);
+          }
+          if (recipientId == 'bob') {
+            bobSkdms.add(msg);
+          } else {
+            charlieSkdms.add(msg);
+          }
+        },
+      );
+      final bobCrypto =
+          GroupCryptoService.fromDatabase(db: bobDb, crypto: bobSignal);
+      final charlieCrypto = GroupCryptoService.fromDatabase(
+          db: charlieDb, crypto: charlieSignal);
+
+      await aliceCrypto.createGroup('g-atomic', ['bob', 'charlie']);
+      await expectLater(
+        () => aliceCrypto.sendGroupMessage('g-atomic', 'Attempt 1'),
+        throwsA(isA<ChatSocketException>()),
+      );
+      expect(await aliceCrypto.isSenderKeyStale('g-atomic'), isTrue);
+      expect(
+          await aliceCrypto.loadSenderKeyRecord('g-atomic', 'alice'), isNull);
+
+      // Retry succeeds and distributes fresh SKDM to both Bob and Charlie
+      final msg = await aliceCrypto.sendGroupMessage('g-atomic', 'Attempt 2');
+      expect(await aliceCrypto.isSenderKeyStale('g-atomic'), isFalse);
+      expect(bobSkdms.length, 2);
+      expect(charlieSkdms.length, 1);
+
+      await bobCrypto.decryptAndProcessSenderKeyDistribution(
+          'alice', bobSkdms.last);
+      await charlieCrypto.decryptAndProcessSenderKeyDistribution(
+          'alice', charlieSkdms.last);
+      expect(await bobCrypto.processGroupMessage('g-atomic', 'alice', msg),
+          'Attempt 2');
+      expect(await charlieCrypto.processGroupMessage('g-atomic', 'alice', msg),
+          'Attempt 2');
+
+      // 2. Concurrent multi-group sends preserve distinct messageIds/destinations
+      //    and self-echoed inbound frames are ignored.
+      final aliceSock = MockChatSocketClient(userId: 'alice', autoAck: true)
+        ..setConnected(true);
+      final aliceRepo = GroupRepository(
+        db: aliceDb,
+        crypto: aliceSignal,
+        socket: aliceSock,
+      );
+      addTearDown(() async {
+        await aliceRepo.dispose();
+        await aliceSock.dispose();
+      });
+
+      await aliceRepo.createGroup('g-c1', ['bob']);
+      await aliceRepo.createGroup('g-c2', ['charlie']);
+
+      final ids = await Future.wait(<Future<String>>[
+        aliceRepo.sendGroupMessage('g-c1', 'Concurrent 1'),
+        aliceRepo.sendGroupMessage('g-c2', 'Concurrent 2'),
+      ]);
+      await pumpEventQueue(times: 30);
+
+      final env1 =
+          aliceSock.sentMessages.firstWhere((e) => e.messageId == ids[0]);
+      final env2 =
+          aliceSock.sentMessages.firstWhere((e) => e.messageId == ids[1]);
+      expect(env1.destinationId, 'g-c1');
+      expect(env1.encryptedGroup.groupId, 'g-c1');
+      expect(env2.destinationId, 'g-c2');
+      expect(env2.encryptedGroup.groupId, 'g-c2');
+
+      // Self-echoed inbound message must be ignored without corrupting sender state.
+      final beforeEcho =
+          await aliceRepo.cryptoService.loadSenderKeyRecord('g-c1', 'alice');
+      aliceSock.simulateInboundMessage(
+        InboundMessage(
+          messageId: env1.messageId,
+          senderId: 'alice',
+          envelope: env1,
+        ),
+      );
+      await pumpEventQueue(times: 20);
+      final afterEcho =
+          await aliceRepo.cryptoService.loadSenderKeyRecord('g-c1', 'alice');
+      expect(afterEcho?.iteration, beforeEcho?.iteration);
+      expect((await aliceDb.messageDao.getMessagesForChat('g-c1')).length, 1);
+    });
   });
 }

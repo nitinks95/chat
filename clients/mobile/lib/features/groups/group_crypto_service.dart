@@ -312,16 +312,18 @@ class GroupCryptoService {
       final stale = await _isStaleUnlocked(groupId);
 
       if (record == null || record.signingPrivateKey == null || stale) {
+        // Mark stale before distributing so a partial/failed SKDM fan-out
+        // guarantees a clean re-rotation on the next send attempt.
+        await _setStale(groupId, true);
         final created = await _createFreshSenderKey(groupId);
         record = created.record;
+        await _distributeSkdmToRoster(groupId, created.skdm);
         await _storage.storeSenderKey(
           groupId,
           _crypto.userId,
           record.toBytes(),
           deviceId: _deviceId,
         );
-
-        await _distributeSkdmToRoster(groupId, created.skdm);
         await _setStale(groupId, false);
       }
 

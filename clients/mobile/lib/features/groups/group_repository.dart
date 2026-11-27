@@ -29,7 +29,6 @@ class GroupRepository {
           db: db,
           crypto: crypto,
           onSendSkdm: _dispatchSkdmEnvelope,
-          onSendGroupMessage: _dispatchGroupEnvelope,
         );
     if (autoStart) {
       start();
@@ -49,8 +48,6 @@ class GroupRepository {
   StreamSubscription<InboundGroupEvent>? _groupEventSub;
   StreamSubscription<SocketConnectionState>? _connectionSub;
   Future<void> _inboundQueue = Future<void>.value();
-  String? _activeOutboundMessageId;
-  DateTime? _activeOutboundTimestamp;
   bool _started = false;
   bool _disposed = false;
 
@@ -205,10 +202,14 @@ class GroupRepository {
         return;
       }
 
-      _activeOutboundMessageId = messageId;
-      _activeOutboundTimestamp = timestamp;
       try {
-        await cryptoService.sendGroupMessage(groupId, text);
+        final groupMessage = await cryptoService.sendGroupMessage(groupId, text);
+        await _dispatchGroupEnvelope(
+          groupId,
+          groupMessage,
+          messageId: messageId,
+          timestamp: timestamp,
+        );
         await _db.outboxDao.markSent(messageId);
       } on SignalCryptoException {
         await _db.outboxDao.markFailed(messageId);
@@ -216,9 +217,6 @@ class GroupRepository {
         if (err.isTerminal) {
           await _db.outboxDao.markFailed(messageId);
         }
-      } finally {
-        _activeOutboundMessageId = null;
-        _activeOutboundTimestamp = null;
       }
     });
   }
@@ -246,13 +244,13 @@ class GroupRepository {
 
   Future<void> _dispatchGroupEnvelope(
     String groupId,
-    EncryptedGroupMessage groupMessage,
-  ) async {
-    final msgId = _activeOutboundMessageId ?? _generateUuidV4();
-    final tsMs = (_activeOutboundTimestamp ?? DateTime.now().toUtc())
-        .millisecondsSinceEpoch;
+    EncryptedGroupMessage groupMessage, {
+    required String messageId,
+    required DateTime timestamp,
+  }) async {
+    final tsMs = timestamp.toUtc().millisecondsSinceEpoch;
     final envelope = Envelope(
-      messageId: msgId,
+      messageId: messageId,
       sourceDeviceId: _crypto.userId,
       destinationId: groupId,
       timestampMs: Int64(tsMs),
@@ -294,6 +292,11 @@ class GroupRepository {
     final senderId =
         inbound.senderId.isNotEmpty ? inbound.senderId : env.sourceDeviceId;
     if (messageId.isEmpty || senderId.isEmpty) {
+      return;
+    }
+
+    // Never process self-echoed group messages or SKDMs against local state.
+    if (senderId == _crypto.userId) {
       return;
     }
 
