@@ -46,6 +46,7 @@ defmodule Chat.Messages.Queue do
       end
 
       case Repo.insert(changeset,
+             log: false,
              on_conflict: :nothing,
              conflict_target: [:message_id, :recipient_id, :kind]
            ) do
@@ -82,7 +83,8 @@ defmodule Chat.Messages.Queue do
         where: q.recipient_id == ^recipient_id and q.kind == "message"
       ),
       :count,
-      :id
+      :id,
+      log: false
     )
   end
 
@@ -97,7 +99,7 @@ defmodule Chat.Messages.Queue do
       where: q.recipient_id == ^recipient_id and q.kind == ^kind,
       order_by: [asc: q.inserted_at, asc: q.id]
     )
-    |> Repo.all()
+    |> Repo.all(log: false)
   end
 
   @doc """
@@ -111,7 +113,7 @@ defmodule Chat.Messages.Queue do
         where:
           q.message_id == ^message_id and q.recipient_id == ^recipient_id and q.kind == "message"
       )
-      |> Repo.delete_all()
+      |> Repo.delete_all(log: false)
 
     Logger.info("message_acknowledged",
       msg_id: message_id,
@@ -134,7 +136,7 @@ defmodule Chat.Messages.Queue do
       where:
         q.message_id == ^message_id and q.recipient_id == ^recipient_id and q.kind == "receipt"
     )
-    |> Repo.delete_all()
+    |> Repo.delete_all(log: false)
 
     :ok
   end
@@ -159,7 +161,7 @@ defmodule Chat.Messages.Queue do
           select: q.sender_id,
           limit: 1
         )
-        |> Repo.one()
+        |> Repo.one(log: false)
 
       sender_id ->
         sender_id

@@ -188,12 +188,32 @@ defmodule ChatWeb.ChatChannelTest do
       assert_push "receipt:inbound", %{id: "m-offline-r", from: "bob", type: "DELIVERED"}
     end
 
-    test "never logs message payload or ciphertext bytes" do
+    test "never logs message payload or ciphertext bytes even at :debug level" do
       secret_payload = "TOP_SECRET_CIPHERTEXT_MARKER_999"
       secret_b64 = Base.encode64(secret_payload)
+      secret_proto_cipher = "SECRET_PROTO_CIPHERTEXT_BYTES_777"
+      secret_proto_b64 = Base.encode64(secret_proto_cipher)
+
+      env_bin =
+        %Envelope{
+          message_id: "m-log-proto-check",
+          source_device_id: "dev-a",
+          destination_id: "bob",
+          timestamp_ms: 1_764_160_000_000,
+          payload:
+            {:encrypted_1to1,
+             %Encrypted1to1Message{
+               ephemeral_key: :crypto.strong_rand_bytes(32),
+               counter: 1,
+               previous_counter: 0,
+               ciphertext: secret_proto_cipher
+             }}
+        }
+        |> Protox.encode!()
+        |> IO.iodata_to_binary()
 
       previous_level = Logger.level()
-      Logger.configure(level: :info)
+      Logger.configure(level: :debug)
       on_exit(fn -> Logger.configure(level: previous_level) end)
 
       log =
@@ -211,20 +231,38 @@ defmodule ChatWeb.ChatChannelTest do
 
           assert_reply ref, :ok, %{status: "ACCEPTED", id: "m-log-check"}
 
+          ref_proto = push(alice_socket, "message:send", {:binary, env_bin})
+          assert_reply ref_proto, :ok, %{status: "ACCEPTED", id: "m-log-proto-check"}
+
           {:ok, _, bob_socket} =
             socket(UserSocket, "user:bob", %{user_id: "bob", device_id: "dev-b"})
             |> subscribe_and_join(ChatChannel, "chat:bob")
 
           assert_push "message:inbound", %{id: "m-log-check", payload: ^secret_payload}
+          assert_push "message:inbound", {:binary, ^env_bin}
 
           ack_ref = push(bob_socket, "receipt:ack", %{id: "m-log-check", type: "DELIVERED"})
           assert_reply ack_ref, :ok, %{status: "ACKED", id: "m-log-check"}
           assert_push "receipt:inbound", %{id: "m-log-check", from: "bob", type: "DELIVERED"}
+
+          ack_proto =
+            push(bob_socket, "receipt:ack", %{id: "m-log-proto-check", type: "DELIVERED"})
+
+          assert_reply ack_proto, :ok, %{status: "ACKED", id: "m-log-proto-check"}
+
+          assert_push "receipt:inbound", %{
+            id: "m-log-proto-check",
+            from: "bob",
+            type: "DELIVERED"
+          }
         end)
 
       refute log =~ secret_payload
       refute log =~ secret_b64
+      refute log =~ secret_proto_cipher
+      refute log =~ secret_proto_b64
       assert log =~ "m-log-check"
+      assert log =~ "m-log-proto-check"
     end
 
     test "rejects malformed message:send and receipt:ack payloads" do
@@ -240,6 +278,27 @@ defmodule ChatWeb.ChatChannelTest do
 
       ref3 = push(alice_socket, "message:send", {:binary, <<255, 255, 0, 1>>})
       assert_reply ref3, :error, %{reason: "invalid_protobuf"}
+
+      whitespace_env_bin =
+        %Envelope{
+          message_id: "   ",
+          source_device_id: "dev-a",
+          destination_id: "bob",
+          timestamp_ms: 1_764_160_000_000,
+          payload:
+            {:encrypted_1to1,
+             %Encrypted1to1Message{
+               ephemeral_key: <<1::256>>,
+               counter: 0,
+               previous_counter: 0,
+               ciphertext: <<1, 2, 3>>
+             }}
+        }
+        |> Protox.encode!()
+        |> IO.iodata_to_binary()
+
+      ref_ws = push(alice_socket, "message:send", {:binary, whitespace_env_bin})
+      assert_reply ref_ws, :error, %{reason: "invalid_envelope"}
 
       ref4 = push(alice_socket, "receipt:ack", %{id: "m-bad", type: "BOGUS"})
       assert_reply ref4, :error, %{reason: "invalid_receipt_type"}

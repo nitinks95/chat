@@ -21,7 +21,8 @@ config :phoenix, :filter_parameters, [
   "ciphertext",
   "_protobuf",
   "payload",
-  "payload_b64"
+  "payload_b64",
+  "token"
 ]
 
 config :mime, :types, %{

@@ -7,7 +7,7 @@ defmodule ChatWeb.ChatChannel do
   message content and ciphertext bytes are never logged or traced.
   """
 
-  use ChatWeb, :channel
+  use Phoenix.Channel, log_handle_in: false
 
   require Logger
 
@@ -105,10 +105,21 @@ defmodule ChatWeb.ChatChannel do
       {:ok, %Envelope{payload: {:receipt, %ReceiptMessage{} = receipt}} = env} ->
         handle_proto_receipt(receipt, env.destination_id, sender_id, socket)
 
-      {:ok, %Envelope{message_id: msg_id, destination_id: recipient_id, payload: payload}}
-      when is_binary(msg_id) and msg_id != "" and is_binary(recipient_id) and recipient_id != "" and
-             not is_nil(payload) ->
-        dispatch_and_reply(sender_id, recipient_id, msg_id, raw_bytes, "protobuf_binary", socket)
+      {:ok, %Envelope{message_id: raw_msg_id, destination_id: raw_recipient_id, payload: payload}}
+      when not is_nil(payload) ->
+        with msg_id when is_binary(msg_id) <- non_empty(raw_msg_id),
+             recipient_id when is_binary(recipient_id) <- non_empty(raw_recipient_id) do
+          dispatch_and_reply(
+            sender_id,
+            recipient_id,
+            msg_id,
+            raw_bytes,
+            "protobuf_binary",
+            socket
+          )
+        else
+          _ -> {:reply, {:error, %{reason: "invalid_envelope"}}, socket}
+        end
 
       {:ok, _invalid_env} ->
         {:reply, {:error, %{reason: "invalid_envelope"}}, socket}
@@ -205,12 +216,13 @@ defmodule ChatWeb.ChatChannel do
   defp handle_proto_receipt(%ReceiptMessage{} = receipt, destination_id, acknowledger_id, socket) do
     event_type = Atom.to_string(receipt.event_type)
 
-    if is_binary(receipt.message_id) and receipt.message_id != "" and
-         event_type in @valid_receipt_types do
-      explicit_to = if is_binary(destination_id) and destination_id != "", do: destination_id
-      process_receipt_ack(receipt.message_id, event_type, acknowledger_id, explicit_to, socket)
-    else
-      {:reply, {:error, %{reason: "invalid_receipt"}}, socket}
+    case non_empty(receipt.message_id) do
+      msg_id when is_binary(msg_id) and event_type in @valid_receipt_types ->
+        explicit_to = non_empty(destination_id)
+        process_receipt_ack(msg_id, event_type, acknowledger_id, explicit_to, socket)
+
+      _ ->
+        {:reply, {:error, %{reason: "invalid_receipt"}}, socket}
     end
   end
 
@@ -279,16 +291,16 @@ defmodule ChatWeb.ChatChannel do
 
   defp optional_string(params, keys) do
     Enum.find_value(keys, fn key ->
-      case Map.get(params, key) do
-        val when is_binary(val) ->
-          trimmed = String.trim(val)
-          if trimmed == "", do: nil, else: trimmed
-
-        _ ->
-          nil
-      end
+      non_empty(Map.get(params, key))
     end)
   end
+
+  defp non_empty(val) when is_binary(val) do
+    trimmed = String.trim(val)
+    if trimmed == "", do: nil, else: trimmed
+  end
+
+  defp non_empty(_), do: nil
 
   defp extract_payload(%{"payload" => payload}) when is_binary(payload), do: {:ok, payload}
 
