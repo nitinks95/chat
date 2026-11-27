@@ -1,0 +1,23 @@
+# macOS
+.DS_Store
+
+# Elixir / Phoenix
+/services/backend/_build/
+/services/backend/deps/
+/services/backend/priv/repo/*.db
+/services/backend/priv/repo/*.db-shm
+/services/backend/priv/repo/*.db-wal
+/services/backend/priv/static/
+
+# Flutter / Dart
+/clients/mobile/.dart_tool/
+/clients/mobile/.flutter-plugins
+/clients/mobile/.flutter-plugins-dependencies
+/clients/mobile/.packages
+/clients/mobile/build/
+/clients/mobile/.pub-cache/
+/clients/mobile/.pub/
+
+# Temp & logs
+*.log
+/tmp/

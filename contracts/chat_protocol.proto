@@ -1,0 +1,78 @@
+syntax = "proto3";
+
+package chat.protocol.v1;
+
+// Top-level WebSocket frame envelope routed blindly by the untrusted backend.
+message Envelope {
+  reserved 11;
+
+  string message_id = 1;
+  string source_device_id = 2;
+  string destination_id = 3;
+  int64 timestamp_ms = 4;
+
+  oneof payload {
+    Encrypted1to1Message encrypted_1to1 = 10;
+    EncryptedGroupMessage encrypted_group = 12;
+    ReceiptMessage receipt = 13;
+    PrekeyBundle prekey_bundle = 14;
+  }
+}
+
+// Public prekey bundle uploaded by clients for X3DH session establishment.
+message PrekeyBundle {
+  message OneTimePrekey {
+    uint32 key_id = 1;
+    bytes public_key = 2;
+  }
+
+  bytes identity_key = 1;
+  bytes signed_prekey = 2;
+  bytes signed_prekey_sig = 3;
+  repeated OneTimePrekey one_time_prekeys = 4;
+}
+
+// 1:1 X3DH + Double Ratchet encrypted message payload.
+message Encrypted1to1Message {
+  optional bytes identity_key = 1;
+  optional uint32 one_time_prekey_id = 2;
+  bytes ephemeral_key = 3;
+  uint32 counter = 4;
+  uint32 previous_counter = 5;
+  bytes ciphertext = 6;
+}
+
+// Sender Key distribution payload.
+// SECURITY: Never place directly on Envelope.payload; must be serialized and
+// encrypted pairwise inside Encrypted1to1Message.ciphertext before transport so
+// the untrusted backend never observes chain_key or signing_key.
+message SenderKeyDistributionMessage {
+  string group_id = 1;
+  uint32 iteration = 2;
+  bytes chain_key = 3;
+  bytes signing_key = 4;
+}
+
+// Group message encrypted once with the sender's Sender Key and signed.
+message EncryptedGroupMessage {
+  string group_id = 1;
+  uint32 iteration = 2;
+  bytes ciphertext = 3;
+  bytes signature = 4;
+}
+
+// Delivery lifecycle receipt event types.
+enum ReceiptType {
+  RECEIPT_TYPE_UNSPECIFIED = 0;
+  SENT = 1;
+  DELIVERED = 2;
+  READ = 3;
+}
+
+// Acknowledgement stanza for message delivery and read state transitions.
+message ReceiptMessage {
+  string message_id = 1;
+  string recipient_device_id = 2;
+  ReceiptType event_type = 3;
+  int64 timestamp_ms = 4;
+}
