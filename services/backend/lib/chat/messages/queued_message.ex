@@ -6,7 +6,7 @@ defmodule Chat.Messages.QueuedMessage do
   use Ecto.Schema
   import Ecto.Changeset
 
-  @valid_kinds ~w(message receipt)
+  @valid_kinds ~w(message receipt group_event)
   @valid_formats ~w(raw protobuf_binary)
   @valid_states ~w(pending delivered)
 

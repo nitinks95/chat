@@ -46,7 +46,11 @@ config :logger, :console,
     :from,
     :to,
     :type,
-    :status
+    :status,
+    :group_id,
+    :epoch,
+    :sender_id,
+    :recipient_count
   ]
 
 import_config "#{config_env()}.exs"

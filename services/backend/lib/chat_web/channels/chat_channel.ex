@@ -11,9 +11,10 @@ defmodule ChatWeb.ChatChannel do
 
   require Logger
 
+  alias Chat.Groups
   alias Chat.Messages.Queue
   alias Chat.Presence
-  alias Chat.Protocol.V1.{Envelope, ReceiptMessage}
+  alias Chat.Protocol.V1.{EncryptedGroupMessage, Envelope, ReceiptMessage}
 
   @valid_receipt_types ~w(SENT DELIVERED READ)
 
@@ -84,6 +85,31 @@ defmodule ChatWeb.ChatChannel do
       end
     end
 
+    for entry <- Queue.list_pending(user_id, "group_event") do
+      case Jason.decode(entry.payload) do
+        {:ok,
+         %{
+           "type" => event_type,
+           "group_id" => group_id,
+           "epoch" => epoch,
+           "removed_user_id" => removed_user_id,
+           "actor_user_id" => actor_user_id
+         }} ->
+          push(socket, "group:event", %{
+            type: event_type,
+            group_id: group_id,
+            epoch: epoch,
+            removed_user_id: removed_user_id,
+            actor_user_id: actor_user_id
+          })
+
+          Queue.acknowledge_group_event(entry.message_id, user_id)
+
+        _ ->
+          Queue.acknowledge_group_event(entry.message_id, user_id)
+      end
+    end
+
     {:noreply, socket}
   end
 
@@ -97,6 +123,11 @@ defmodule ChatWeb.ChatChannel do
     {:noreply, socket}
   end
 
+  def handle_info({:group_event, event}, socket) do
+    push(socket, "group:event", event)
+    {:noreply, socket}
+  end
+
   @impl true
   def handle_in("message:send", {:binary, raw_bytes}, socket) when is_binary(raw_bytes) do
     sender_id = socket.assigns.user_id
@@ -104,6 +135,20 @@ defmodule ChatWeb.ChatChannel do
     case Protox.decode(raw_bytes, Envelope) do
       {:ok, %Envelope{payload: {:receipt, %ReceiptMessage{} = receipt}} = env} ->
         handle_proto_receipt(receipt, env.destination_id, sender_id, socket)
+
+      {:ok,
+       %Envelope{
+         message_id: raw_msg_id,
+         destination_id: raw_dest_id,
+         payload: {:encrypted_group, %EncryptedGroupMessage{} = group_msg}
+       }} ->
+        with msg_id when is_binary(msg_id) <- non_empty(raw_msg_id),
+             group_id when is_binary(group_id) <-
+               non_empty(group_msg.group_id) || non_empty(raw_dest_id) do
+          fan_out_and_reply(sender_id, group_id, msg_id, raw_bytes, "protobuf_binary", socket)
+        else
+          _ -> {:reply, {:error, %{reason: "invalid_envelope"}}, socket}
+        end
 
       {:ok, %Envelope{message_id: raw_msg_id, destination_id: raw_recipient_id, payload: payload}}
       when not is_nil(payload) ->
@@ -132,13 +177,25 @@ defmodule ChatWeb.ChatChannel do
   def handle_in("message:send", params, socket) when is_map(params) do
     sender_id = socket.assigns.user_id
 
-    with {:ok, msg_id} <- extract_string(params, ["id", "message_id"]),
-         {:ok, recipient_id} <- extract_string(params, ["to", "recipient_id"]),
-         {:ok, payload_bin} <- extract_payload(params) do
-      dispatch_and_reply(sender_id, recipient_id, msg_id, payload_bin, "raw", socket)
-    else
-      {:error, reason} ->
-        {:reply, {:error, %{reason: to_string(reason)}}, socket}
+    case optional_string(params, ["group_id"]) do
+      nil ->
+        with {:ok, msg_id} <- extract_string(params, ["id", "message_id"]),
+             {:ok, recipient_id} <- extract_string(params, ["to", "recipient_id"]),
+             {:ok, payload_bin} <- extract_payload(params) do
+          dispatch_and_reply(sender_id, recipient_id, msg_id, payload_bin, "raw", socket)
+        else
+          {:error, reason} ->
+            {:reply, {:error, %{reason: to_string(reason)}}, socket}
+        end
+
+      group_id ->
+        with {:ok, msg_id} <- extract_string(params, ["id", "message_id"]),
+             {:ok, payload_bin} <- extract_payload(params) do
+          fan_out_and_reply(sender_id, group_id, msg_id, payload_bin, "raw", socket)
+        else
+          {:error, reason} ->
+            {:reply, {:error, %{reason: to_string(reason)}}, socket}
+        end
     end
   end
 
@@ -210,6 +267,19 @@ defmodule ChatWeb.ChatChannel do
 
       {:error, _reason} ->
         {:reply, {:error, %{reason: "enqueue_failed"}}, socket}
+    end
+  end
+
+  defp fan_out_and_reply(sender_id, group_id, msg_id, payload_bin, format, socket) do
+    case Groups.fan_out_group_message(sender_id, group_id, msg_id, payload_bin, format: format) do
+      :ok ->
+        {:reply, {:ok, %{status: "ACCEPTED", id: msg_id}}, socket}
+
+      {:error, :unauthorized} ->
+        {:reply, {:error, %{reason: "unauthorized"}}, socket}
+
+      {:error, _reason} ->
+        {:reply, {:error, %{reason: "fan_out_failed"}}, socket}
     end
   end
 

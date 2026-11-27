@@ -142,6 +142,22 @@ defmodule Chat.Messages.Queue do
   end
 
   @doc """
+  Purges a queued offline group event once flushed to the reconnected member.
+  """
+  @spec acknowledge_group_event(String.t(), String.t()) :: :ok
+  def acknowledge_group_event(message_id, recipient_id)
+      when is_binary(message_id) and is_binary(recipient_id) do
+    from(q in QueuedMessage,
+      where:
+        q.message_id == ^message_id and q.recipient_id == ^recipient_id and
+          q.kind == "group_event"
+    )
+    |> Repo.delete_all(log: false)
+
+    :ok
+  end
+
+  @doc """
   Records `message_id -> sender_id` for receipt return routing.
   """
   @spec record_route(String.t(), String.t() | nil) :: :ok
