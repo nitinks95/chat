@@ -534,6 +534,72 @@ void main() {
         MessageStatus.read,
       );
     });
+
+    test(
+        'stamps source userId on Envelope even with custom deviceId and handles sendReadReceipt socket errors gracefully',
+        () async {
+      final aliceSocket = MockChatSocketClient(
+        userId: 'alice',
+        deviceId: 'dev-alice-custom',
+        autoAck: true,
+      );
+      final bobSocket = MockChatSocketClient(
+        userId: 'bob',
+        deviceId: 'dev-bob-custom',
+        autoAck: true,
+      );
+
+      // Route strictly via binary Envelope bytes (as Phoenix binary push does).
+      aliceSocket.onEnvelopeSent = (env) {
+        final decoded = Envelope.fromBuffer(env.writeToBuffer());
+        bobSocket.simulateInboundMessage(
+          InboundMessage(
+            messageId: decoded.messageId,
+            senderId: decoded.sourceDeviceId,
+            envelope: decoded,
+          ),
+        );
+      };
+
+      final aliceRepo = ChatRepository(
+        db: aliceDb,
+        crypto: aliceCrypto,
+        socket: aliceSocket,
+        deviceId: 'dev-alice-custom',
+      );
+      final bobRepo = ChatRepository(
+        db: bobDb,
+        crypto: bobCrypto,
+        socket: bobSocket,
+        deviceId: 'dev-bob-custom',
+      );
+      addTearDown(() async {
+        await aliceRepo.dispose();
+        await bobRepo.dispose();
+        await aliceSocket.dispose();
+        await bobSocket.dispose();
+      });
+
+      aliceSocket.setConnected(true);
+      bobSocket.setConnected(true);
+
+      final msgId = await aliceRepo.sendMessage('bob', 'device-id check');
+      await aliceRepo.outboxWorker.flush();
+      await pumpEventQueue();
+
+      expect(aliceSocket.sentMessages.single.sourceDeviceId, 'alice');
+      final bobMsg = await bobDb.messageDao.getMessageById(msgId);
+      expect(bobMsg.senderId, 'alice');
+      expect(bobMsg.content, 'device-id check');
+
+      // sendReadReceipt must persist local read status even if socket drops.
+      bobSocket.setConnected(false);
+      await bobRepo.sendReadReceipt(msgId, 'alice');
+      expect(
+        (await bobDb.messageDao.getMessageById(msgId)).status,
+        MessageStatus.read,
+      );
+    });
   });
 
   group('ChatSocketClient Phoenix V2 wire protocol', () {
@@ -690,6 +756,68 @@ void main() {
       expect(inboundReceipts.length, 1);
       expect(inboundReceipts.single.messageId, 'msg-ws-1');
       expect(inboundReceipts.single.type, ReceiptType.DELIVERED);
+    });
+
+    test('continues reconnect loop across consecutive failed retry attempts',
+        () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+
+      var connectionAttempt = 0;
+      final reconnected = Completer<void>();
+
+      server.listen((HttpRequest req) async {
+        if (WebSocketTransformer.isUpgradeRequest(req)) {
+          connectionAttempt++;
+          if (connectionAttempt == 2 || connectionAttempt == 3) {
+            // Reject two consecutive reconnect attempts before accepting the 4th.
+            req.response.statusCode = HttpStatus.serviceUnavailable;
+            await req.response.close();
+            return;
+          }
+
+          final ws = await WebSocketTransformer.upgrade(req);
+          ws.listen((frame) {
+            if (frame is String) {
+              final arr = jsonDecode(frame) as List<dynamic>;
+              if (arr[3] == 'phx_join') {
+                ws.add(jsonEncode([
+                  arr[0],
+                  arr[1],
+                  arr[2],
+                  'phx_reply',
+                  {'status': 'ok', 'response': <String, dynamic>{}},
+                ]));
+              }
+            }
+          });
+          if (connectionAttempt == 1) {
+            // Force unexpected disconnect shortly after initial join.
+            unawaited(Future<void>.delayed(
+              const Duration(milliseconds: 20),
+              () => ws.close(),
+            ));
+          } else if (connectionAttempt >= 4 && !reconnected.isCompleted) {
+            reconnected.complete();
+          }
+        }
+      });
+
+      final client = ChatSocketClient(
+        userId: 'alice',
+        deviceId: 'dev-1',
+        baseUri: Uri.parse('ws://127.0.0.1:${server.port}/socket/websocket'),
+        initialReconnectDelay: const Duration(milliseconds: 20),
+        maxReconnectDelay: const Duration(milliseconds: 40),
+      );
+      addTearDown(() => client.dispose());
+
+      await client.connect();
+      expect(client.isConnected, isTrue);
+
+      await reconnected.future.timeout(const Duration(seconds: 5));
+      await pumpEventQueue();
+      expect(connectionAttempt, greaterThanOrEqualTo(4));
     });
   });
 }

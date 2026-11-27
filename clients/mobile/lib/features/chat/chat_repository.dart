@@ -29,7 +29,7 @@ class ChatRepository {
               db: db,
               crypto: crypto,
               socket: socket,
-              deviceId: deviceId ?? crypto.userId,
+              sourceUserId: crypto.userId,
             ) {
     if (autoStart) {
       start();
@@ -95,12 +95,16 @@ class ChatRepository {
     }
     await _db.messageDao.updateStatus(messageId, MessageStatus.read);
     if (_socket.isConnected) {
-      await _socket.sendReceipt(
-        messageId: messageId,
-        recipientId: senderId,
-        type: ReceiptType.READ,
-        recipientDeviceId: _deviceId,
-      );
+      try {
+        await _socket.sendReceipt(
+          messageId: messageId,
+          recipientId: senderId,
+          type: ReceiptType.READ,
+          recipientDeviceId: _deviceId,
+        );
+      } on ChatSocketException {
+        // Best-effort emit; local read state is already persisted.
+      }
     }
   }
 

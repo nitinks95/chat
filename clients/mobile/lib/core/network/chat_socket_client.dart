@@ -758,7 +758,13 @@ class ChatSocketClient {
     _reconnectTimer = Timer(Duration(milliseconds: delayMs), () {
       _reconnectTimer = null;
       if (!_disposed && !_manualDisconnect && !isConnected) {
-        unawaited(connect().catchError((_) {}));
+        unawaited(
+          connect().catchError((_) {
+            if (!_disposed && !_manualDisconnect && !isConnected) {
+              _scheduleReconnect();
+            }
+          }),
+        );
       }
     });
   }

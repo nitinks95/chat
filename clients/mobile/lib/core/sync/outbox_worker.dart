@@ -19,7 +19,7 @@ class OutboxWorker {
     required AppDatabase db,
     required SignalEngine crypto,
     required ChatSocketClient socket,
-    String? deviceId,
+    String? sourceUserId,
     this.maxRetries = 5,
     this.initialBackoff = const Duration(milliseconds: 200),
     this.maxBackoff = const Duration(seconds: 30),
@@ -27,13 +27,13 @@ class OutboxWorker {
   })  : _db = db,
         _crypto = crypto,
         _socket = socket,
-        _senderDeviceId = deviceId ?? crypto.userId,
+        _sourceUserId = sourceUserId ?? crypto.userId,
         _delayFn = delayFn ?? Future<void>.delayed;
 
   final AppDatabase _db;
   final SignalEngine _crypto;
   final ChatSocketClient _socket;
-  final String _senderDeviceId;
+  final String _sourceUserId;
   final int maxRetries;
   final Duration initialBackoff;
   final Duration maxBackoff;
@@ -193,12 +193,14 @@ class OutboxWorker {
           return;
         }
         if (attempt >= maxRetries) {
+          _preparedEnvelopes.remove(msg.id);
           await _db.outboxDao.markFailed(msg.id);
           return;
         }
         await _delayFn(_backoffForAttempt(attempt));
       } catch (_) {
         if (attempt >= maxRetries) {
+          _preparedEnvelopes.remove(msg.id);
           await _db.outboxDao.markFailed(msg.id);
           return;
         }
@@ -212,7 +214,7 @@ class OutboxWorker {
     final encrypted = await _crypto.encrypt1to1(msg.chatId, plaintext);
     return Envelope(
       messageId: msg.id,
-      sourceDeviceId: _senderDeviceId,
+      sourceDeviceId: _sourceUserId,
       destinationId: msg.chatId,
       timestampMs: Int64(msg.timestamp.toUtc().millisecondsSinceEpoch),
       encrypted1to1: encrypted,
