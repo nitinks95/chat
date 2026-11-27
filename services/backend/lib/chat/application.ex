@@ -7,9 +7,13 @@ defmodule Chat.Application do
 
   @impl true
   def start(_type, _args) do
+    ChatWeb.Endpoint.validate_port_config!()
+
     children = [
       Chat.Repo,
       {Phoenix.PubSub, name: Chat.PubSub},
+      Chat.Presence,
+      Chat.Messages.RouteCache,
       ChatWeb.Endpoint
     ]
 
