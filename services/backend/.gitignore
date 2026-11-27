@@ -1,0 +1,9 @@
+/_build/
+/cover/
+/deps/
+/doc/
+/.fetch
+/erl_crash.dump
+/priv/repo/*.db
+/priv/repo/*.db-*
+*.ez
