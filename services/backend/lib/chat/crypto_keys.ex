@@ -133,7 +133,7 @@ defmodule Chat.CryptoKeys do
     result =
       Repo.transaction(
         fn ->
-          existing = Repo.get_by(PrekeyBundle, user_id: user_id, device_id: device_id)
+          existing = Repo.get_by(PrekeyBundle, [user_id: user_id, device_id: device_id], log: false)
 
           bundle_attrs = %{
             user_id: user_id,
@@ -148,17 +148,17 @@ defmodule Chat.CryptoKeys do
               nil ->
                 %PrekeyBundle{}
                 |> PrekeyBundle.changeset(bundle_attrs)
-                |> Repo.insert()
+                |> Repo.insert(log: false)
                 |> unwrap_or_rollback!()
 
               %PrekeyBundle{} = current ->
                 if current.identity_key != attrs.identity_key do
-                  Repo.delete_all(from(o in OneTimePrekey, where: o.bundle_id == ^current.id))
+                  Repo.delete_all(from(o in OneTimePrekey, where: o.bundle_id == ^current.id), log: false)
                 end
 
                 current
                 |> PrekeyBundle.changeset(bundle_attrs)
-                |> Repo.update()
+                |> Repo.update(log: false)
                 |> unwrap_or_rollback!()
             end
 
@@ -168,7 +168,8 @@ defmodule Chat.CryptoKeys do
             Repo.aggregate(
               from(o in OneTimePrekey, where: o.bundle_id == ^bundle.id),
               :count,
-              :id
+              :id,
+              log: false
             )
 
           %{
@@ -181,7 +182,8 @@ defmodule Chat.CryptoKeys do
             opk_count: opk_count
           }
         end,
-        mode: :immediate
+        mode: :immediate,
+        log: false
       )
 
     case result do
@@ -215,7 +217,8 @@ defmodule Chat.CryptoKeys do
             Repo.aggregate(
               from(o in OneTimePrekey, where: o.bundle_id == ^bundle.id),
               :count,
-              :id
+              :id,
+              log: false
             )
 
           %{
@@ -228,7 +231,8 @@ defmodule Chat.CryptoKeys do
             remaining_opk_count: remaining_opk_count
           }
         end,
-        mode: :immediate
+        mode: :immediate,
+        log: false
       )
 
     case result do
@@ -257,11 +261,11 @@ defmodule Chat.CryptoKeys do
       order_by: [desc: b.updated_at, desc: b.id],
       limit: 1
     )
-    |> Repo.one()
+    |> Repo.one(log: false)
   end
 
   defp lookup_bundle(user_id, device_id) do
-    Repo.get_by(PrekeyBundle, user_id: user_id, device_id: device_id)
+    Repo.get_by(PrekeyBundle, [user_id: user_id, device_id: device_id], log: false)
   end
 
   defp pop_single_opk(bundle_id) do
@@ -279,7 +283,7 @@ defmodule Chat.CryptoKeys do
         select: %{key_id: o.key_id, public_key: o.public_key}
       )
 
-    case Repo.delete_all(pop_query) do
+    case Repo.delete_all(pop_query, log: false) do
       {1, [opk]} -> opk
       {0, []} -> nil
     end
@@ -322,7 +326,8 @@ defmodule Chat.CryptoKeys do
       OneTimePrekey,
       deduped_rows,
       on_conflict: {:replace, [:public_key, :updated_at]},
-      conflict_target: [:bundle_id, :key_id]
+      conflict_target: [:bundle_id, :key_id],
+      log: false
     )
 
     :ok

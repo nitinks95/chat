@@ -329,6 +329,15 @@ class SignalEngine {
           await _storage.saveSession(senderId, working);
           return plaintext;
         } on SignalCryptoException catch (existingErr) {
+          // Reject replayed or duplicate handshake ephemeral keys.
+          if (message.hasIdentityKey() &&
+              (working.hasSeenHandshakeEphemeral(message.ephemeralKey) ||
+                  _storage.hasSeenHandshakeEphemeralKey(message.ephemeralKey))) {
+            throw SignalCryptoException(
+              'Replayed or duplicate handshake ephemeral key for peer $senderId',
+            );
+          }
+
           // Only allow X3DH re-initiation when a genuine new handshake arrives
           // (new ephemeral key, counter == 0, and OPK not already consumed).
           final canAttemptNewHandshake = message.hasIdentityKey() &&
@@ -342,7 +351,11 @@ class SignalEngine {
             rethrow;
           }
           try {
-            return await _decryptWithNewHandshake(senderId, message);
+            return await _decryptWithNewHandshake(
+              senderId,
+              message,
+              existingSession: working,
+            );
           } on SignalCryptoException {
             throw existingErr;
           }
@@ -353,6 +366,12 @@ class SignalEngine {
       if (!message.hasIdentityKey()) {
         throw SignalCryptoException(
           'No session exists for $senderId and message lacks X3DH identity key',
+        );
+      }
+
+      if (_storage.hasSeenHandshakeEphemeralKey(message.ephemeralKey)) {
+        throw SignalCryptoException(
+          'Replayed or duplicate handshake ephemeral key for peer $senderId',
         );
       }
 
@@ -440,8 +459,9 @@ class SignalEngine {
 
   Future<Uint8List> _decryptWithNewHandshake(
     String senderId,
-    Encrypted1to1Message message,
-  ) async {
+    Encrypted1to1Message message, {
+    DoubleRatchetSessionRecord? existingSession,
+  }) async {
     if (message.identityKey.length != 32) {
       throw SignalCryptoException('Invalid sender identity key length');
     }
@@ -499,11 +519,16 @@ class SignalEngine {
         dhSendPrivateKey: Uint8List.fromList(spkRecord.privateKey),
         dhSendPublicKey: Uint8List.fromList(spkRecord.publicKey),
         lastHandshakeEphemeralKey: Uint8List.fromList(message.ephemeralKey),
+        seenHandshakeEphemeralKeys: existingSession != null
+            ? List<Uint8List>.from(existingSession.seenHandshakeEphemeralKeys)
+            : <Uint8List>[],
       );
+      candidateSession.recordHandshakeEphemeral(message.ephemeralKey);
 
       try {
         final plaintext = await _ratchetDecrypt(candidateSession, message);
         await _storage.saveSession(senderId, candidateSession);
+        _storage.recordHandshakeEphemeralKey(message.ephemeralKey);
         final peerIdBytes = Uint8List.fromList(message.identityKey);
         await _storage.savePeerIdentityKey(senderId, peerIdBytes);
         _peerIdentityKeys[senderId] = peerIdBytes;

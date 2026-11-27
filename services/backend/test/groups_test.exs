@@ -146,6 +146,9 @@ defmodule Chat.GroupsTest do
       # Removing already-removed member returns error
       assert {:error, :member_not_found} = Groups.remove_member("alice", group.id, "charlie")
 
+      # Last active admin removing themselves is rejected
+      assert {:error, :last_admin_cannot_be_removed} = Groups.remove_member("alice", group.id, "alice")
+
       # Offline member Dave did not inflate message pending_count, but gets group:event on connect
       assert Queue.pending_count("dave") == 0
 

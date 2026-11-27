@@ -192,22 +192,37 @@ class GroupCryptoService {
         ? <String>[_crypto.userId]
         : adminIds.where((id) => id.trim().isNotEmpty).toSet().toList();
 
-    _inMemoryRosters[groupId] = List<String>.from(normalizedMembers);
-    _inMemoryStaleGroups.remove(groupId);
-
     final groupDao = _groupDao;
     if (groupDao != null) {
+      final existing = await groupDao.getGroupById(groupId);
+      final bool preserveStale = existing?.senderKeyStale ?? false;
+      final int resolvedEpoch = (existing != null && existing.epoch >= epoch)
+          ? existing.epoch
+          : epoch;
+
+      if (!preserveStale) {
+        _inMemoryStaleGroups.remove(groupId);
+      } else {
+        _inMemoryStaleGroups.add(groupId);
+      }
+      _inMemoryRosters[groupId] = List<String>.from(normalizedMembers);
+
       await groupDao.upsertGroup(
         GroupsCompanion.insert(
           id: groupId,
-          name: (name != null && name.trim().isNotEmpty) ? name : groupId,
+          name: (name != null && name.trim().isNotEmpty)
+              ? name
+              : (existing?.name ?? groupId),
           adminIdsJson: jsonEncode(normalizedAdmins),
           memberIdsJson: jsonEncode(normalizedMembers),
-          epoch: Value(epoch),
-          senderKeyStale: const Value(false),
+          epoch: Value(resolvedEpoch),
+          senderKeyStale: Value(preserveStale),
           updatedAt: DateTime.now().toUtc(),
         ),
       );
+    } else {
+      _inMemoryRosters[groupId] = List<String>.from(normalizedMembers);
+      _inMemoryStaleGroups.remove(groupId);
     }
   }
 
@@ -250,6 +265,9 @@ class GroupCryptoService {
       if (groupDao != null) {
         final existing = await groupDao.getGroupById(groupId);
         if (existing != null) {
+          if (epoch != null && epoch <= existing.epoch) {
+            return;
+          }
           final members = _decodeStringList(existing.memberIdsJson)
             ..removeWhere((id) => id == memberId);
           final admins = _decodeStringList(existing.adminIdsJson)
@@ -270,6 +288,7 @@ class GroupCryptoService {
             ),
           );
           _inMemoryRosters[groupId] = members;
+          _inMemoryStaleGroups.add(groupId);
         }
       }
 

@@ -879,5 +879,45 @@ void main() {
       expect(afterEcho?.iteration, beforeEcho?.iteration);
       expect((await aliceDb.messageDao.getMessagesForChat('g-c1')).length, 1);
     });
+
+    test('createGroup preserves senderKeyStale and epoch; onMemberEvicted guards duplicate event', () async {
+      final db = AppDatabase.forTesting();
+      final signal = await SignalEngine.create(
+        userId: 'alice',
+        storage: CryptoStorageAdapter.fromDatabase(db),
+      );
+      final groupCrypto = GroupCryptoService(
+        crypto: signal,
+        storage: CryptoStorageAdapter.fromDatabase(db),
+        groupDao: db.groupDao,
+      );
+
+      // Create group at epoch 1
+      await groupCrypto.createGroup('g-guard', ['bob', 'charlie'], epoch: 1);
+      final g1 = await db.groupDao.getGroupById('g-guard');
+      expect(g1!.epoch, 1);
+      expect(g1.senderKeyStale, isFalse);
+
+      // Invalidate sender key (marks stale)
+      await groupCrypto.invalidateSenderKey('g-guard');
+      final gStale = await db.groupDao.getGroupById('g-guard');
+      expect(gStale!.senderKeyStale, isTrue);
+
+      // Calling createGroup again does not overwrite senderKeyStale to false or overwrite epoch
+      await groupCrypto.createGroup('g-guard', ['bob', 'charlie'], epoch: 1);
+      final gPreserved = await db.groupDao.getGroupById('g-guard');
+      expect(gPreserved!.senderKeyStale, isTrue);
+      expect(gPreserved.epoch, 1);
+
+      // Evict charlie at epoch 2
+      await groupCrypto.onMemberEvicted('g-guard', 'charlie', epoch: 2);
+      final gEvicted = await db.groupDao.getGroupById('g-guard');
+      expect(gEvicted!.epoch, 2);
+
+      // Duplicate eviction event at same epoch 2 does not bump epoch or re-apply
+      await groupCrypto.onMemberEvicted('g-guard', 'charlie', epoch: 2);
+      final gDuplicate = await db.groupDao.getGroupById('g-guard');
+      expect(gDuplicate!.epoch, 2);
+    });
   });
 }

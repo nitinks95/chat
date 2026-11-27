@@ -133,6 +133,9 @@ defmodule ChatWeb.KeysController do
         device_id = non_empty(header_device) || non_empty(env.source_device_id)
         require_user_and_device(user_id, device_id, bundle)
 
+      {:ok, %Envelope{payload: {other, _}}} when other != :prekey_bundle ->
+        {:error, :invalid_prekey_bundle}
+
       _ ->
         case Protox.decode(binary_body, ProtoPrekeyBundle) do
           {:ok, %ProtoPrekeyBundle{} = bundle} ->

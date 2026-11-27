@@ -2,6 +2,7 @@ defmodule ChatWeb.KeysControllerTest do
   use ChatWeb.ConnCase, async: false
 
   alias Chat.Protocol.V1.Envelope
+  alias Chat.Protocol.V1.Encrypted1to1Message
   alias Chat.Protocol.V1.PrekeyBundle, as: ProtoPrekeyBundle
   alias Chat.Protocol.V1.PrekeyBundle.OneTimePrekey, as: ProtoOneTimePrekey
 
@@ -178,5 +179,31 @@ defmodule ChatWeb.KeysControllerTest do
       })
 
     assert %{"error" => "missing_device_id"} = json_response(missing, 400)
+  end
+
+  test "POST /api/v1/keys/register rejects Envelope with non-prekey_bundle payload", %{conn: conn} do
+    non_prekey_env = %Envelope{
+      message_id: "m-non-prekey",
+      source_device_id: "dev-bad",
+      destination_id: "alice",
+      timestamp_ms: 1_764_160_000_000,
+      payload:
+        {:encrypted_1to1,
+         %Encrypted1to1Message{
+           ephemeral_key: <<1::256>>,
+           counter: 0,
+           previous_counter: 0,
+           ciphertext: <<1, 2, 3>>
+         }}
+    }
+
+    body = non_prekey_env |> Protox.encode!() |> IO.iodata_to_binary()
+
+    resp =
+      conn
+      |> put_req_header("content-type", "application/x-protobuf")
+      |> post("/api/v1/keys/register", body)
+
+    assert json_response(resp, 400) == %{"error" => "invalid_prekey_bundle"}
   end
 end

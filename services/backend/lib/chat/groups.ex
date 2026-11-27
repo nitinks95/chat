@@ -217,6 +217,18 @@ defmodule Chat.Groups do
           Repo.rollback(:member_not_found)
         end
 
+        if target_membership.role == "admin" do
+          active_admin_count =
+            from(m in Membership,
+              where: m.group_id == ^group_id and m.role == "admin" and m.status == "active"
+            )
+            |> Repo.aggregate(:count, :id, log: false)
+
+          if active_admin_count <= 1 do
+            Repo.rollback(:last_admin_cannot_be_removed)
+          end
+        end
+
         now = DateTime.utc_now()
 
         case target_membership
@@ -341,7 +353,8 @@ defmodule Chat.Groups do
         end,
         max_concurrency: concurrency,
         ordered: false,
-        timeout: 10_000
+        timeout: 10_000,
+        on_timeout: :kill_task
       )
       |> Enum.to_list()
 

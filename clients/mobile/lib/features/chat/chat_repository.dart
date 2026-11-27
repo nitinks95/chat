@@ -176,7 +176,32 @@ class ChatRepository {
       return;
     }
 
-    final text = utf8.decode(plaintextBytes);
+    final String text;
+    try {
+      text = utf8.decode(plaintextBytes);
+    } on FormatException {
+      // Decode error: store placeholder and emit DELIVERED receipt so message is not stuck in queue.
+      final timestamp = env.hasTimestampMs() && env.timestampMs > 0
+          ? DateTime.fromMillisecondsSinceEpoch(
+              env.timestampMs.toInt(),
+              isUtc: true,
+            )
+          : DateTime.now().toUtc();
+      await _db.messageDao.insertMessage(
+        MessageEntry(
+          id: messageId,
+          chatId: senderId,
+          senderId: senderId,
+          content: '[Malformed UTF-8 message]',
+          status: MessageStatus.delivered,
+          timestamp: timestamp,
+          isGroup: false,
+        ),
+      );
+      await _emitDeliveredReceipt(messageId, senderId);
+      return;
+    }
+
     final timestamp = env.hasTimestampMs() && env.timestampMs > 0
         ? DateTime.fromMillisecondsSinceEpoch(
             env.timestampMs.toInt(),
@@ -217,6 +242,14 @@ class ChatRepository {
 
   Future<void> _handleInboundReceipt(InboundReceipt receipt) async {
     if (_disposed || receipt.messageId.isEmpty) {
+      return;
+    }
+
+    final msg = await _db.messageDao.findMessageById(receipt.messageId);
+    if (msg == null) {
+      return;
+    }
+    if (!msg.isGroup && receipt.fromUserId != msg.chatId) {
       return;
     }
 

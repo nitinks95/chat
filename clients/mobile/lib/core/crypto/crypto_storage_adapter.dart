@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:chat_mobile/core/database/app_database.dart';
 import 'package:chat_mobile/core/database/tables.dart';
+import 'package:chat_mobile/features/contacts/safety_number_helper.dart';
 
 /// Persisted local identity keypair and prekey sequence state.
 class LocalIdentityRecord {
@@ -128,9 +129,13 @@ class DoubleRatchetSessionRecord {
     this.previousSendCount = 0,
     this.pendingPrekey,
     this.lastHandshakeEphemeralKey,
+    List<Uint8List>? seenHandshakeEphemeralKeys,
     Map<String, Uint8List>? skippedMessageKeys,
-  }) : skippedMessageKeys = skippedMessageKeys ?? <String, Uint8List>{};
+  })  : seenHandshakeEphemeralKeys =
+            seenHandshakeEphemeralKeys ?? <Uint8List>[],
+        skippedMessageKeys = skippedMessageKeys ?? <String, Uint8List>{};
 
+  static const int maxSeenHandshakeEphemeralKeys = 100;
   static const int currentVersion = 1;
 
   final String peerId;
@@ -146,7 +151,27 @@ class DoubleRatchetSessionRecord {
   int previousSendCount;
   PendingPrekeyHeader? pendingPrekey;
   Uint8List? lastHandshakeEphemeralKey;
+  final List<Uint8List> seenHandshakeEphemeralKeys;
   final Map<String, Uint8List> skippedMessageKeys;
+
+  bool hasSeenHandshakeEphemeral(List<int> ephemeralKey) {
+    for (final seen in seenHandshakeEphemeralKeys) {
+      if (CryptoStorageAdapter._bytesEqual(seen, ephemeralKey)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void recordHandshakeEphemeral(List<int> ephemeralKey) {
+    if (hasSeenHandshakeEphemeral(ephemeralKey)) {
+      return;
+    }
+    seenHandshakeEphemeralKeys.add(Uint8List.fromList(ephemeralKey));
+    while (seenHandshakeEphemeralKeys.length > maxSeenHandshakeEphemeralKeys) {
+      seenHandshakeEphemeralKeys.removeAt(0);
+    }
+  }
 
   DoubleRatchetSessionRecord copy() {
     return DoubleRatchetSessionRecord(
@@ -173,6 +198,9 @@ class DoubleRatchetSessionRecord {
       lastHandshakeEphemeralKey: lastHandshakeEphemeralKey != null
           ? Uint8List.fromList(lastHandshakeEphemeralKey!)
           : null,
+      seenHandshakeEphemeralKeys: seenHandshakeEphemeralKeys
+          .map((k) => Uint8List.fromList(k))
+          .toList(),
       skippedMessageKeys: <String, Uint8List>{
         for (final entry in skippedMessageKeys.entries)
           entry.key: Uint8List.fromList(entry.value),
@@ -198,6 +226,9 @@ class DoubleRatchetSessionRecord {
       if (pendingPrekey != null) 'pendingPrekey': pendingPrekey!.toJson(),
       if (lastHandshakeEphemeralKey != null)
         'lastHandshakeEphemeralKey': base64Encode(lastHandshakeEphemeralKey!),
+      'seenHandshakeEphemeralKeys': seenHandshakeEphemeralKeys
+          .map(base64Encode)
+          .toList(),
       'skippedMessageKeys': <String, String>{
         for (final entry in skippedMessageKeys.entries)
           entry.key: base64Encode(entry.value),
@@ -214,6 +245,11 @@ class DoubleRatchetSessionRecord {
       for (final entry in rawSkipped.entries)
         entry.key: Uint8List.fromList(base64Decode(entry.value as String)),
     };
+    final rawSeen =
+        map['seenHandshakeEphemeralKeys'] as List<dynamic>? ?? const [];
+    final seen = rawSeen
+        .map((e) => Uint8List.fromList(base64Decode(e as String)))
+        .toList();
     final dhr = map['dhRecvPublicKey'] as String?;
     final cks = map['sendChainKey'] as String?;
     final ckr = map['recvChainKey'] as String?;
@@ -241,6 +277,7 @@ class DoubleRatchetSessionRecord {
       lastHandshakeEphemeralKey: lastHandshake != null
           ? Uint8List.fromList(base64Decode(lastHandshake))
           : null,
+      seenHandshakeEphemeralKeys: seen,
       skippedMessageKeys: skipped,
     );
   }
@@ -280,6 +317,28 @@ class CryptoStorageAdapter {
   final SignedPreKeyStore _signedPreKeyStore;
   final SenderKeyStore _senderKeyStore;
   final ContactDao? _contactDao;
+
+  static const int maxSeenHandshakeKeys = 100;
+  final List<Uint8List> _seenHandshakeEphemeralKeys = <Uint8List>[];
+
+  bool hasSeenHandshakeEphemeralKey(List<int> ephemeralKey) {
+    for (final seen in _seenHandshakeEphemeralKeys) {
+      if (_bytesEqual(seen, ephemeralKey)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void recordHandshakeEphemeralKey(List<int> ephemeralKey) {
+    if (hasSeenHandshakeEphemeralKey(ephemeralKey)) {
+      return;
+    }
+    _seenHandshakeEphemeralKeys.add(Uint8List.fromList(ephemeralKey));
+    while (_seenHandshakeEphemeralKeys.length > maxSeenHandshakeKeys) {
+      _seenHandshakeEphemeralKeys.removeAt(0);
+    }
+  }
 
   Future<LocalIdentityRecord?> loadIdentity() async {
     final raw =
@@ -408,12 +467,14 @@ class CryptoStorageAdapter {
     }
     final existing = await contactDao.getContactById(userId);
     final now = DateTime.now().toUtc();
+    final fingerprint = SafetyNumberHelper.formatFingerprint(identityKey);
     if (existing == null) {
       await contactDao.upsertContact(
         ContactsCompanion.insert(
           userId: userId,
           displayName: userId,
           identityKey: Value(Uint8List.fromList(identityKey)),
+          identityKeyFingerprint: Value(fingerprint),
           updatedAt: Value(now),
         ),
       );
@@ -427,6 +488,7 @@ class CryptoStorageAdapter {
           userId: Value(userId),
           displayName: Value(existing.displayName),
           identityKey: Value(Uint8List.fromList(identityKey)),
+          identityKeyFingerprint: Value(fingerprint),
           updatedAt: Value(now),
         ),
       );
@@ -439,6 +501,7 @@ class CryptoStorageAdapter {
           userId: Value(userId),
           displayName: Value(existing.displayName),
           identityKey: Value(Uint8List.fromList(identityKey)),
+          identityKeyFingerprint: Value(fingerprint),
           verificationStatus: const Value(VerificationStatus.keyChangedAlert),
           updatedAt: Value(now),
         ),

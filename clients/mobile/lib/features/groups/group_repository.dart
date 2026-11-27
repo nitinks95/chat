@@ -51,6 +51,21 @@ class GroupRepository {
   bool _started = false;
   bool _disposed = false;
 
+  final Map<String, Envelope> _preparedGroupEnvelopes = <String, Envelope>{};
+  static const int _maxProcessedSkdms = 1000;
+  final List<String> _processedSkdmOrder = <String>[];
+  final Set<String> _processedSkdmIds = <String>{};
+
+  void _recordProcessedSkdm(String id) {
+    if (_processedSkdmIds.add(id)) {
+      _processedSkdmOrder.add(id);
+      if (_processedSkdmOrder.length > _maxProcessedSkdms) {
+        final oldest = _processedSkdmOrder.removeAt(0);
+        _processedSkdmIds.remove(oldest);
+      }
+    }
+  }
+
   /// Starts listening for inbound group messages, SKDMs, `group:event` pushes,
   /// and socket reconnections.
   void start() {
@@ -203,18 +218,29 @@ class GroupRepository {
       }
 
       try {
-        final groupMessage = await cryptoService.sendGroupMessage(groupId, text);
-        await _dispatchGroupEnvelope(
-          groupId,
-          groupMessage,
-          messageId: messageId,
-          timestamp: timestamp,
-        );
+        var envelope = _preparedGroupEnvelopes[messageId];
+        if (envelope == null) {
+          final groupMessage = await cryptoService.sendGroupMessage(groupId, text);
+          final tsMs = timestamp.toUtc().millisecondsSinceEpoch;
+          envelope = Envelope(
+            messageId: messageId,
+            sourceDeviceId: _crypto.userId,
+            destinationId: groupId,
+            timestampMs: Int64(tsMs),
+            encryptedGroup: groupMessage,
+          );
+          _preparedGroupEnvelopes[messageId] = envelope;
+        }
+
+        await _dispatchGroupEnvelope(envelope);
+        _preparedGroupEnvelopes.remove(messageId);
         await _db.outboxDao.markSent(messageId);
       } on SignalCryptoException {
+        _preparedGroupEnvelopes.remove(messageId);
         await _db.outboxDao.markFailed(messageId);
       } on ChatSocketException catch (err) {
         if (err.isTerminal) {
+          _preparedGroupEnvelopes.remove(messageId);
           await _db.outboxDao.markFailed(messageId);
         }
       }
@@ -242,20 +268,7 @@ class GroupRepository {
     }
   }
 
-  Future<void> _dispatchGroupEnvelope(
-    String groupId,
-    EncryptedGroupMessage groupMessage, {
-    required String messageId,
-    required DateTime timestamp,
-  }) async {
-    final tsMs = timestamp.toUtc().millisecondsSinceEpoch;
-    final envelope = Envelope(
-      messageId: messageId,
-      sourceDeviceId: _crypto.userId,
-      destinationId: groupId,
-      timestampMs: Int64(tsMs),
-      encryptedGroup: groupMessage,
-    );
+  Future<void> _dispatchGroupEnvelope(Envelope envelope) async {
     final ack = await _socket.sendEnvelope(envelope);
     if (ack.status.toUpperCase() != 'ACCEPTED') {
       throw ChatSocketException(
@@ -301,14 +314,21 @@ class GroupRepository {
     }
 
     if (env.hasEncrypted1to1() && messageId.startsWith('skdm:')) {
+      if (_processedSkdmIds.contains(messageId)) {
+        await _emitDeliveredReceipt(messageId, senderId);
+        return;
+      }
       try {
         await cryptoService.decryptAndProcessSenderKeyDistribution(
           senderId,
           env.encrypted1to1,
         );
+        _recordProcessedSkdm(messageId);
         await _emitDeliveredReceipt(messageId, senderId);
-      } on DecryptionException {
-        // Invalid or already consumed SKDM.
+      } on Object {
+        // Invalid or already consumed SKDM: record and emit DELIVERED receipt so message is not stuck in queue.
+        _recordProcessedSkdm(messageId);
+        await _emitDeliveredReceipt(messageId, senderId);
       }
       return;
     }

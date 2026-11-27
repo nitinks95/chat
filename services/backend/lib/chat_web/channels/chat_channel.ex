@@ -133,41 +133,46 @@ defmodule ChatWeb.ChatChannel do
     sender_id = socket.assigns.user_id
 
     case Protox.decode(raw_bytes, Envelope) do
-      {:ok, %Envelope{payload: {:receipt, %ReceiptMessage{} = receipt}} = env} ->
-        handle_proto_receipt(receipt, env.destination_id, sender_id, socket)
+      {:ok, %Envelope{source_device_id: src_device} = env} ->
+        allowed_devices =
+          [socket.assigns[:user_id], socket.assigns[:device_id]]
+          |> Enum.reject(&(is_nil(&1) or &1 == ""))
 
-      {:ok,
-       %Envelope{
-         message_id: raw_msg_id,
-         destination_id: raw_dest_id,
-         payload: {:encrypted_group, %EncryptedGroupMessage{} = group_msg}
-       }} ->
-        with msg_id when is_binary(msg_id) <- non_empty(raw_msg_id),
-             group_id when is_binary(group_id) <-
-               non_empty(group_msg.group_id) || non_empty(raw_dest_id) do
-          fan_out_and_reply(sender_id, group_id, msg_id, raw_bytes, "protobuf_binary", socket)
+        if src_device not in allowed_devices do
+          {:reply, {:error, %{reason: "invalid_source_device"}}, socket}
         else
-          _ -> {:reply, {:error, %{reason: "invalid_envelope"}}, socket}
-        end
+          case env.payload do
+            {:receipt, %ReceiptMessage{} = receipt} ->
+              handle_proto_receipt(receipt, env.destination_id, sender_id, socket)
 
-      {:ok, %Envelope{message_id: raw_msg_id, destination_id: raw_recipient_id, payload: payload}}
-      when not is_nil(payload) ->
-        with msg_id when is_binary(msg_id) <- non_empty(raw_msg_id),
-             recipient_id when is_binary(recipient_id) <- non_empty(raw_recipient_id) do
-          dispatch_and_reply(
-            sender_id,
-            recipient_id,
-            msg_id,
-            raw_bytes,
-            "protobuf_binary",
-            socket
-          )
-        else
-          _ -> {:reply, {:error, %{reason: "invalid_envelope"}}, socket}
-        end
+            {:encrypted_group, %EncryptedGroupMessage{} = group_msg} ->
+              with msg_id when is_binary(msg_id) <- non_empty(env.message_id),
+                   group_id when is_binary(group_id) <-
+                     non_empty(group_msg.group_id) || non_empty(env.destination_id) do
+                fan_out_and_reply(sender_id, group_id, msg_id, raw_bytes, "protobuf_binary", socket)
+              else
+                _ -> {:reply, {:error, %{reason: "invalid_envelope"}}, socket}
+              end
 
-      {:ok, _invalid_env} ->
-        {:reply, {:error, %{reason: "invalid_envelope"}}, socket}
+            payload when not is_nil(payload) ->
+              with msg_id when is_binary(msg_id) <- non_empty(env.message_id),
+                   recipient_id when is_binary(recipient_id) <- non_empty(env.destination_id) do
+                dispatch_and_reply(
+                  sender_id,
+                  recipient_id,
+                  msg_id,
+                  raw_bytes,
+                  "protobuf_binary",
+                  socket
+                )
+              else
+                _ -> {:reply, {:error, %{reason: "invalid_envelope"}}, socket}
+              end
+
+            _ ->
+              {:reply, {:error, %{reason: "invalid_envelope"}}, socket}
+          end
+        end
 
       {:error, _reason} ->
         {:reply, {:error, %{reason: "invalid_protobuf"}}, socket}
@@ -314,7 +319,7 @@ defmodule ChatWeb.ChatChannel do
         )
       else
         Queue.enqueue(
-          "#{msg_id}:#{event_type}",
+          "#{msg_id}:#{event_type}:#{acknowledger_id}",
           target_sender,
           Jason.encode!(receipt_payload),
           sender_id: acknowledger_id,

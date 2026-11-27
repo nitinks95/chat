@@ -188,6 +188,43 @@ defmodule ChatWeb.ChatChannelTest do
       assert_push "receipt:inbound", %{id: "m-offline-r", from: "bob", type: "DELIVERED"}
     end
 
+    test "multi-member receipts do not collide when sender is offline" do
+      {:ok, _, alice_socket} =
+        socket(UserSocket, "user:alice", %{user_id: "alice", device_id: "dev-a"})
+        |> subscribe_and_join(ChatChannel, "chat:alice")
+
+      ref = push(alice_socket, "message:send", %{id: "m-multi-rec", to: "bob", payload: <<1, 2>>})
+      assert_reply ref, :ok, %{status: "ACCEPTED", id: "m-multi-rec"}
+
+      # Alice goes offline
+      Process.unlink(alice_socket.channel_pid)
+      close(alice_socket)
+
+      # Bob acks
+      {:ok, _, bob_socket} =
+        socket(UserSocket, "user:bob", %{user_id: "bob", device_id: "dev-b"})
+        |> subscribe_and_join(ChatChannel, "chat:bob")
+
+      ack_bob = push(bob_socket, "receipt:ack", %{id: "m-multi-rec", type: "DELIVERED", to: "alice"})
+      assert_reply ack_bob, :ok, %{status: "ACKED"}
+
+      # Charlie also acks same msg_id with explicit destination
+      {:ok, _, charlie_socket} =
+        socket(UserSocket, "user:charlie", %{user_id: "charlie", device_id: "dev-c"})
+        |> subscribe_and_join(ChatChannel, "chat:charlie")
+
+      ack_charlie = push(charlie_socket, "receipt:ack", %{id: "m-multi-rec", type: "DELIVERED", to: "alice"})
+      assert_reply ack_charlie, :ok, %{status: "ACKED"}
+
+      # Alice reconnects and receives both receipts without collision dropping one
+      {:ok, _, _alice_reconnected} =
+        socket(UserSocket, "user:alice", %{user_id: "alice", device_id: "dev-a"})
+        |> subscribe_and_join(ChatChannel, "chat:alice")
+
+      assert_push "receipt:inbound", %{id: "m-multi-rec", from: "bob", type: "DELIVERED"}
+      assert_push "receipt:inbound", %{id: "m-multi-rec", from: "charlie", type: "DELIVERED"}
+    end
+
     test "never logs message payload or ciphertext bytes even at :debug level" do
       secret_payload = "TOP_SECRET_CIPHERTEXT_MARKER_999"
       secret_b64 = Base.encode64(secret_payload)
@@ -299,6 +336,27 @@ defmodule ChatWeb.ChatChannelTest do
 
       ref_ws = push(alice_socket, "message:send", {:binary, whitespace_env_bin})
       assert_reply ref_ws, :error, %{reason: "invalid_envelope"}
+
+      mismatched_device_bin =
+        %Envelope{
+          message_id: "m-spoofed",
+          source_device_id: "dev-spoofed",
+          destination_id: "bob",
+          timestamp_ms: 1_764_160_000_000,
+          payload:
+            {:encrypted_1to1,
+             %Encrypted1to1Message{
+               ephemeral_key: <<1::256>>,
+               counter: 0,
+               previous_counter: 0,
+               ciphertext: <<1, 2, 3>>
+             }}
+        }
+        |> Protox.encode!()
+        |> IO.iodata_to_binary()
+
+      ref_spoof = push(alice_socket, "message:send", {:binary, mismatched_device_bin})
+      assert_reply ref_spoof, :error, %{reason: "invalid_source_device"}
 
       ref4 = push(alice_socket, "receipt:ack", %{id: "m-bad", type: "BOGUS"})
       assert_reply ref4, :error, %{reason: "invalid_receipt_type"}

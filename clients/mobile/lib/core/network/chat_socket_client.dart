@@ -549,6 +549,13 @@ class ChatSocketClient {
     try {
       channel = _channelFactory(wsUri);
       await channel.ready;
+      if (_disposed || _manualDisconnect) {
+        try {
+          await channel.sink.close();
+        } catch (_) {}
+        _setState(SocketConnectionState.disconnected);
+        return;
+      }
       _channel = channel;
       _channelSub = channel.stream.listen(
         _handleIncomingFrame,
@@ -566,6 +573,12 @@ class ChatSocketClient {
         <String, dynamic>{},
       ]);
       await _sendAndAwaitReply(_joinRef, () => channel!.sink.add(joinFrame));
+
+      if (_disposed || _manualDisconnect) {
+        await _teardownChannel();
+        _setState(SocketConnectionState.disconnected);
+        return;
+      }
 
       _reconnectAttempts = 0;
       _startHeartbeat();

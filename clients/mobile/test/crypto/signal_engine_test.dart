@@ -282,5 +282,39 @@ void main() {
         );
       }
     });
+
+    test('rejects OPK-less X3DH prekey replay attempting session reset', () async {
+      final aliceEngine = await SignalEngine.createForTest('alice');
+      final bobDb = AppDatabase.forTesting();
+      final bobStorage = CryptoStorageAdapter.fromDatabase(bobDb);
+      final bobEngine = await SignalEngine.create(
+        userId: 'bob',
+        storage: bobStorage,
+      );
+
+      // Generate bundle with 0 OPKs (OPK-less X3DH)
+      final bobBundle = await bobEngine.generatePrekeyBundle(oneTimePrekeyCount: 0);
+      expect(bobBundle.oneTimePrekeys.isEmpty, isTrue);
+
+      await aliceEngine.initiateSession('bob', bobBundle);
+      final m1 = await aliceEngine.encrypt1to1('bob', utf8.encode('OPK-less init'));
+      expect(m1.hasIdentityKey(), isTrue);
+      expect(m1.hasOneTimePrekeyId(), isFalse);
+
+      final decrypted = await bobEngine.decrypt1to1('alice', m1);
+      expect(utf8.decode(decrypted), 'OPK-less init');
+
+      // Replaying the exact same OPK-less prekey handshake must be rejected
+      await expectLater(
+        bobEngine.decrypt1to1('alice', m1),
+        throwsA(isA<SignalCryptoException>()),
+      );
+
+      // Verify identity key fingerprint was stored in contacts
+      final contact = await bobDb.contactDao.getContactById('alice');
+      expect(contact, isNotNull);
+      expect(contact!.identityKeyFingerprint, isNotNull);
+      expect(contact.identityKeyFingerprint!.replaceAll(' ', '').length, 60);
+    });
   });
 }
