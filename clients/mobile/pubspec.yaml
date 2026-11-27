@@ -18,6 +18,7 @@ dependencies:
   fixnum: ^1.1.1
   cryptography: ^2.7.0
   crypto: ^3.0.3
+  web_socket_channel: ^3.0.0
 
 dev_dependencies:
   flutter_test:
