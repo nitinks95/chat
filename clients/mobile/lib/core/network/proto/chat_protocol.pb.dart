@@ -23,7 +23,6 @@ export 'chat_protocol.pbenum.dart';
 
 enum Envelope_Payload {
   encrypted1to1,
-  senderKeyDistribution,
   encryptedGroup,
   receipt,
   prekeyBundle,
@@ -38,7 +37,6 @@ class Envelope extends $pb.GeneratedMessage {
     $core.String? destinationId,
     $fixnum.Int64? timestampMs,
     Encrypted1to1Message? encrypted1to1,
-    SenderKeyDistributionMessage? senderKeyDistribution,
     EncryptedGroupMessage? encryptedGroup,
     ReceiptMessage? receipt,
     PrekeyBundle? prekeyBundle,
@@ -49,8 +47,6 @@ class Envelope extends $pb.GeneratedMessage {
     if (destinationId != null) result.destinationId = destinationId;
     if (timestampMs != null) result.timestampMs = timestampMs;
     if (encrypted1to1 != null) result.encrypted1to1 = encrypted1to1;
-    if (senderKeyDistribution != null)
-      result.senderKeyDistribution = senderKeyDistribution;
     if (encryptedGroup != null) result.encryptedGroup = encryptedGroup;
     if (receipt != null) result.receipt = receipt;
     if (prekeyBundle != null) result.prekeyBundle = prekeyBundle;
@@ -68,7 +64,6 @@ class Envelope extends $pb.GeneratedMessage {
 
   static const $core.Map<$core.int, Envelope_Payload> _Envelope_PayloadByTag = {
     10: Envelope_Payload.encrypted1to1,
-    11: Envelope_Payload.senderKeyDistribution,
     12: Envelope_Payload.encryptedGroup,
     13: Envelope_Payload.receipt,
     14: Envelope_Payload.prekeyBundle,
@@ -79,7 +74,7 @@ class Envelope extends $pb.GeneratedMessage {
       package:
           const $pb.PackageName(_omitMessageNames ? '' : 'chat.protocol.v1'),
       createEmptyInstance: Envelope.$_createMessage)
-    ..oo(0, [10, 11, 12, 13, 14])
+    ..oo(0, [10, 12, 13, 14])
     ..aOS(1, _omitFieldNames ? '' : 'messageId')
     ..aOS(2, _omitFieldNames ? '' : 'sourceDeviceId')
     ..aOS(3, _omitFieldNames ? '' : 'destinationId')
@@ -87,9 +82,6 @@ class Envelope extends $pb.GeneratedMessage {
     ..aOM<Encrypted1to1Message>(10, _omitFieldNames ? '' : 'encrypted1to1',
         protoName: 'encrypted_1to1',
         subBuilder: Encrypted1to1Message.$_createMessage)
-    ..aOM<SenderKeyDistributionMessage>(
-        11, _omitFieldNames ? '' : 'senderKeyDistribution',
-        subBuilder: SenderKeyDistributionMessage.$_createMessage)
     ..aOM<EncryptedGroupMessage>(12, _omitFieldNames ? '' : 'encryptedGroup',
         subBuilder: EncryptedGroupMessage.$_createMessage)
     ..aOM<ReceiptMessage>(13, _omitFieldNames ? '' : 'receipt',
@@ -119,13 +111,11 @@ class Envelope extends $pb.GeneratedMessage {
   static Envelope? _defaultInstance;
 
   @$pb.TagNumber(10)
-  @$pb.TagNumber(11)
   @$pb.TagNumber(12)
   @$pb.TagNumber(13)
   @$pb.TagNumber(14)
   Envelope_Payload whichPayload() => _Envelope_PayloadByTag[$_whichOneof(0)]!;
   @$pb.TagNumber(10)
-  @$pb.TagNumber(11)
   @$pb.TagNumber(12)
   @$pb.TagNumber(13)
   @$pb.TagNumber(14)
@@ -178,50 +168,38 @@ class Envelope extends $pb.GeneratedMessage {
   @$pb.TagNumber(10)
   Encrypted1to1Message ensureEncrypted1to1() => $_ensure(4);
 
-  @$pb.TagNumber(11)
-  SenderKeyDistributionMessage get senderKeyDistribution => $_getN(5);
-  @$pb.TagNumber(11)
-  set senderKeyDistribution(SenderKeyDistributionMessage value) =>
-      $_setField(11, value);
-  @$pb.TagNumber(11)
-  $core.bool hasSenderKeyDistribution() => $_has(5);
-  @$pb.TagNumber(11)
-  void clearSenderKeyDistribution() => $_clearField(11);
-  @$pb.TagNumber(11)
-  SenderKeyDistributionMessage ensureSenderKeyDistribution() => $_ensure(5);
-
   @$pb.TagNumber(12)
-  EncryptedGroupMessage get encryptedGroup => $_getN(6);
+  EncryptedGroupMessage get encryptedGroup => $_getN(5);
   @$pb.TagNumber(12)
   set encryptedGroup(EncryptedGroupMessage value) => $_setField(12, value);
   @$pb.TagNumber(12)
-  $core.bool hasEncryptedGroup() => $_has(6);
+  $core.bool hasEncryptedGroup() => $_has(5);
   @$pb.TagNumber(12)
   void clearEncryptedGroup() => $_clearField(12);
   @$pb.TagNumber(12)
-  EncryptedGroupMessage ensureEncryptedGroup() => $_ensure(6);
+  EncryptedGroupMessage ensureEncryptedGroup() => $_ensure(5);
 
   @$pb.TagNumber(13)
-  ReceiptMessage get receipt => $_getN(7);
+  ReceiptMessage get receipt => $_getN(6);
   @$pb.TagNumber(13)
   set receipt(ReceiptMessage value) => $_setField(13, value);
   @$pb.TagNumber(13)
-  $core.bool hasReceipt() => $_has(7);
+  $core.bool hasReceipt() => $_has(6);
   @$pb.TagNumber(13)
   void clearReceipt() => $_clearField(13);
   @$pb.TagNumber(13)
-  ReceiptMessage ensureReceipt() => $_ensure(7);
+  ReceiptMessage ensureReceipt() => $_ensure(6);
 
   @$pb.TagNumber(14)
-  PrekeyBundle get prekeyBundle => $_getN(8);
+  PrekeyBundle get prekeyBundle => $_getN(7);
   @$pb.TagNumber(14)
   set prekeyBundle(PrekeyBundle value) => $_setField(14, value);
   @$pb.TagNumber(14)
-  $core.bool hasPrekeyBundle() => $_has(8);
+  $core.bool hasPrekeyBundle() => $_has(7);
   @$pb.TagNumber(14)
   void clearPrekeyBundle() => $_clearField(14);
   @$pb.TagNumber(14)
-  PrekeyBundle ensurePrekeyBundle() => $_ensure(8);
+  PrekeyBundle ensurePrekeyBundle() => $_ensure(7);
 }
 
 class PrekeyBundle_OneTimePrekey extends $pb.GeneratedMessage {
@@ -519,7 +497,10 @@ class Encrypted1to1Message extends $pb.GeneratedMessage {
   void clearCiphertext() => $_clearField(6);
 }
 
-/// Sender Key distribution payload sent over pairwise 1:1 E2EE channels.
+/// Sender Key distribution payload.
+/// SECURITY: Never place directly on Envelope.payload; must be serialized and
+/// encrypted pairwise inside Encrypted1to1Message.ciphertext before transport so
+/// the untrusted backend never observes chain_key or signing_key.
 class SenderKeyDistributionMessage extends $pb.GeneratedMessage {
   factory SenderKeyDistributionMessage({
     $core.String? groupId,

@@ -49,15 +49,6 @@ const Envelope$json = {
       '10': 'encrypted1to1'
     },
     {
-      '1': 'sender_key_distribution',
-      '3': 11,
-      '4': 1,
-      '5': 11,
-      '6': '.chat.protocol.v1.SenderKeyDistributionMessage',
-      '9': 0,
-      '10': 'senderKeyDistribution'
-    },
-    {
       '1': 'encrypted_group',
       '3': 12,
       '4': 1,
@@ -88,6 +79,9 @@ const Envelope$json = {
   '8': [
     {'1': 'payload'},
   ],
+  '9': [
+    {'1': 11, '2': 12},
+  ],
 };
 
 /// Descriptor for `Envelope`. Decode as a `google.protobuf.DescriptorProto`.
@@ -96,13 +90,11 @@ final $typed_data.Uint8List envelopeDescriptor = $convert.base64Decode(
     'ljZV9pZBgCIAEoCVIOc291cmNlRGV2aWNlSWQSJQoOZGVzdGluYXRpb25faWQYAyABKAlSDWRl'
     'c3RpbmF0aW9uSWQSIQoMdGltZXN0YW1wX21zGAQgASgDUgt0aW1lc3RhbXBNcxJPCg5lbmNyeX'
     'B0ZWRfMXRvMRgKIAEoCzImLmNoYXQucHJvdG9jb2wudjEuRW5jcnlwdGVkMXRvMU1lc3NhZ2VI'
-    'AFINZW5jcnlwdGVkMXRvMRJoChdzZW5kZXJfa2V5X2Rpc3RyaWJ1dGlvbhgLIAEoCzIuLmNoYX'
-    'QucHJvdG9jb2wudjEuU2VuZGVyS2V5RGlzdHJpYnV0aW9uTWVzc2FnZUgAUhVzZW5kZXJLZXlE'
-    'aXN0cmlidXRpb24SUgoPZW5jcnlwdGVkX2dyb3VwGAwgASgLMicuY2hhdC5wcm90b2NvbC52MS'
-    '5FbmNyeXB0ZWRHcm91cE1lc3NhZ2VIAFIOZW5jcnlwdGVkR3JvdXASPAoHcmVjZWlwdBgNIAEo'
-    'CzIgLmNoYXQucHJvdG9jb2wudjEuUmVjZWlwdE1lc3NhZ2VIAFIHcmVjZWlwdBJFCg1wcmVrZX'
-    'lfYnVuZGxlGA4gASgLMh4uY2hhdC5wcm90b2NvbC52MS5QcmVrZXlCdW5kbGVIAFIMcHJla2V5'
-    'QnVuZGxlQgkKB3BheWxvYWQ=');
+    'AFINZW5jcnlwdGVkMXRvMRJSCg9lbmNyeXB0ZWRfZ3JvdXAYDCABKAsyJy5jaGF0LnByb3RvY2'
+    '9sLnYxLkVuY3J5cHRlZEdyb3VwTWVzc2FnZUgAUg5lbmNyeXB0ZWRHcm91cBI8CgdyZWNlaXB0'
+    'GA0gASgLMiAuY2hhdC5wcm90b2NvbC52MS5SZWNlaXB0TWVzc2FnZUgAUgdyZWNlaXB0EkUKDX'
+    'ByZWtleV9idW5kbGUYDiABKAsyHi5jaGF0LnByb3RvY29sLnYxLlByZWtleUJ1bmRsZUgAUgxw'
+    'cmVrZXlCdW5kbGVCCQoHcGF5bG9hZEoECAsQDA==');
 
 @$core.Deprecated('Use prekeyBundleDescriptor instead')
 const PrekeyBundle$json = {
