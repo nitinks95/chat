@@ -54,6 +54,8 @@ class MockChatSocketClient implements ChatSocketClient {
       StreamController<InboundMessage>.broadcast();
   final StreamController<InboundReceipt> _inboundReceiptController =
       StreamController<InboundReceipt>.broadcast();
+  final StreamController<InboundGroupEvent> _inboundGroupEventController =
+      StreamController<InboundGroupEvent>.broadcast();
 
   SocketConnectionState _state = SocketConnectionState.disconnected;
 
@@ -77,6 +79,10 @@ class MockChatSocketClient implements ChatSocketClient {
   @override
   Stream<InboundReceipt> get inboundReceipts =>
       _inboundReceiptController.stream;
+
+  @override
+  Stream<InboundGroupEvent> get groupEvents =>
+      _inboundGroupEventController.stream;
 
   void setConnected(bool connected) {
     _state = connected
@@ -182,12 +188,17 @@ class MockChatSocketClient implements ChatSocketClient {
     _inboundReceiptController.add(receipt);
   }
 
+  void simulateGroupEvent(InboundGroupEvent event) {
+    _inboundGroupEventController.add(event);
+  }
+
   @override
   Future<void> dispose() async {
     await disconnect();
     await _stateController.close();
     await _inboundMessageController.close();
     await _inboundReceiptController.close();
+    await _inboundGroupEventController.close();
   }
 }
 

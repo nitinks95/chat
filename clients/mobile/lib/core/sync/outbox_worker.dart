@@ -143,7 +143,9 @@ class OutboxWorker {
 
         // Re-verify persisted status to suppress duplicate dispatch.
         final fresh = await _db.messageDao.findMessageById(msg.id);
-        if (fresh == null || fresh.status != MessageStatus.pending) {
+        if (fresh == null ||
+            fresh.status != MessageStatus.pending ||
+            fresh.isGroup) {
           _preparedEnvelopes.remove(msg.id);
           continue;
         }

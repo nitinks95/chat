@@ -156,6 +156,12 @@ class ChatRepository {
       return;
     }
 
+    // Sender Key Distribution Messages travel inside 1:1 E2EE envelopes with
+    // `skdm:` message IDs and are handled by GroupRepository.
+    if (messageId.startsWith('skdm:')) {
+      return;
+    }
+
     // Duplicate suppression: never re-run Double Ratchet on already-persisted IDs.
     final existing = await _db.messageDao.findMessageById(messageId);
     if (existing != null) {

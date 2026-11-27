@@ -42,6 +42,23 @@ class InboundReceipt {
   final ReceiptType type;
 }
 
+/// Decoded group lifecycle event pushed on `group:event`.
+class InboundGroupEvent {
+  const InboundGroupEvent({
+    required this.type,
+    required this.groupId,
+    required this.epoch,
+    required this.removedUserId,
+    required this.actorUserId,
+  });
+
+  final String type;
+  final String groupId;
+  final int epoch;
+  final String removedUserId;
+  final String actorUserId;
+}
+
 /// Server acknowledgement returned for `message:send` and `receipt:ack` pushes.
 class SendAck {
   const SendAck({
@@ -341,6 +358,8 @@ class ChatSocketClient {
       StreamController<InboundMessage>.broadcast();
   final StreamController<InboundReceipt> _inboundReceiptController =
       StreamController<InboundReceipt>.broadcast();
+  final StreamController<InboundGroupEvent> _inboundGroupEventController =
+      StreamController<InboundGroupEvent>.broadcast();
 
   final Map<String, Completer<Map<String, dynamic>>> _pendingReplies =
       <String, Completer<Map<String, dynamic>>>{};
@@ -371,6 +390,9 @@ class ChatSocketClient {
 
   Stream<InboundReceipt> get inboundReceipts =>
       _inboundReceiptController.stream;
+
+  Stream<InboundGroupEvent> get groupEvents =>
+      _inboundGroupEventController.stream;
 
   /// Connects to the Phoenix WebSocket gateway and joins `chat:<userId>`.
   Future<void> connect() async {
@@ -508,6 +530,7 @@ class ChatSocketClient {
     await _stateController.close();
     await _inboundMessageController.close();
     await _inboundReceiptController.close();
+    await _inboundGroupEventController.close();
   }
 
   Future<void> _openAndJoin() async {
@@ -687,6 +710,30 @@ class ChatSocketClient {
           rawPayload: rawBytes,
         ),
       );
+      return;
+    }
+
+    if (event == 'group:event' && payload is Map) {
+      final map = Map<String, dynamic>.from(payload);
+      final type = map['type']?.toString() ?? '';
+      final groupId = map['group_id']?.toString() ?? '';
+      final rawEpoch = map['epoch'];
+      final epoch = rawEpoch is num
+          ? rawEpoch.toInt()
+          : int.tryParse(rawEpoch?.toString() ?? '') ?? 0;
+      final removedUserId = map['removed_user_id']?.toString() ?? '';
+      final actorUserId = map['actor_user_id']?.toString() ?? '';
+      if (type.isNotEmpty && groupId.isNotEmpty) {
+        _inboundGroupEventController.add(
+          InboundGroupEvent(
+            type: type,
+            groupId: groupId,
+            epoch: epoch,
+            removedUserId: removedUserId,
+            actorUserId: actorUserId,
+          ),
+        );
+      }
       return;
     }
 
