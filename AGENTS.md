@@ -13,3 +13,10 @@
 - Run dev server (port `3100`): `mix phx.server`
 - Run tests: `mix test`
 - Teardown / reset local DB: `mix ecto.drop`
+
+## Mobile Client Commands (`chat/clients/mobile`)
+
+- Fetch dependencies: `flutter pub get`
+- Generate Drift code: `dart run build_runner build --delete-conflicting-outputs`
+- Analyze: `flutter analyze`
+- Run tests: `flutter test`
