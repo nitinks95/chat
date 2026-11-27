@@ -16,6 +16,8 @@ dependencies:
   path: ^1.9.1
   protobuf: ^6.1.0
   fixnum: ^1.1.1
+  cryptography: ^2.7.0
+  crypto: ^3.0.3
 
 dev_dependencies:
   flutter_test:
