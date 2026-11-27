@@ -6,6 +6,7 @@
 [![Crypto: Signal Protocol](https://img.shields.io/badge/Cryptography-X3DH%20%2B%20Double%20Ratchet%20%2B%20Sender%20Keys-success.svg)](clients/mobile/lib/core/crypto)
 [![Tests: 100% Passing](https://img.shields.io/badge/Tests-100%25%20Passing-brightgreen.svg)](tests/integration)
 [![Port Block: 3100-3199](https://img.shields.io/badge/Port-3100--3199-orange.svg)](services/backend/config)
+[![License: All Rights Reserved](https://img.shields.io/badge/License-All%20Rights%20Reserved-red.svg)](LICENSE)
 
 A production-grade, privacy-first messaging architecture engineered from reverse-engineering research on modern secure messengers. It delivers asynchronous 1:1 and group messaging with cryptographic zero-knowledge guarantees: the server is an untrusted router that never possesses decryption keys, never inspects message content, and enforces strict metadata-only operations.
 
@@ -180,4 +181,6 @@ bash tests/integration/run_e2e_suite.sh
 
 ## License
 
-This project is licensed under the MIT License.
+Copyright © 2026 nitinks95. All rights reserved.
+
+This software and associated documentation files are the proprietary property of nitinks95. Unauthorized copying, distribution, modification, reverse engineering, or commercial use is strictly prohibited. See [LICENSE](LICENSE) for details.
